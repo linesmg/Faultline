@@ -1,0 +1,24 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 746dea445dddeaf4bbe118f7439b8435, type: 3}
+  m_Name: Rifle_Data
+  m_EditorClassIdentifier: Assembly-CSharp::Faultline.Weapons.WeaponData
+  weaponKey: WEAPON_RIFLE
+  isAutomatic: 0
+  baseDamage: 35
+  fireRate: 350
+  range: 50
+  magazineSize: 12
+  reloadDuration: 2.3
+  weaponPrefab: {fileID: 2131589494794758106, guid: 22d71f342dc7ea743b03100432e22857, type: 3}
+  fireClip: {fileID: 0}
+  reloadClip: {fileID: 0}
