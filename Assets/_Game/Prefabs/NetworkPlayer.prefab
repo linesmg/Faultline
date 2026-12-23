@@ -21,6 +21,7 @@ GameObject:
   - component: {fileID: 8536266637057094969}
   - component: {fileID: 2838767356558444280}
   - component: {fileID: 1034124336938363349}
+  - component: {fileID: 7571075841330582383}
   m_Layer: 0
   m_Name: NetworkPlayer
   m_TagString: Untagged
@@ -232,12 +233,17 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::Faultline.Player.RigidController
   walkSpeed: 6
   sprintSpeed: 9.5
+  crouchSpeed: 3.2
   jumpForce: 8.5
   extraGravity: 12
+  standHeight: 2
+  crouchHeight: 1.15
+  crouchTransitionSpeed: 14
+  standCameraY: 0.75
+  crouchCameraY: 0.25
   groundMask:
     serializedVersion: 2
     m_Bits: 4294967295
-  groundCheckDistance: 1.15
 --- !u!114 &1303391204966725666
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -250,7 +256,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: be55c3384ee037a4fb45cf3f71392893, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Faultline.Weapons.HitscanWeapon
-  data: {fileID: 11400000, guid: 0fac7f8899d30c84fa1e458a95f37956, type: 2}
+  data: {fileID: 11400000, guid: 5411f9ce1b750f34b9ce2a7e8b11ee82, type: 2}
   hitMask:
     serializedVersion: 2
     m_Bits: 4294967295
@@ -270,6 +276,12 @@ MonoBehaviour:
   fireOrigin: {fileID: 0}
   impactPool: {fileID: 0}
   ownerTeam: 2
+  weaponSlots:
+  - {fileID: 11400000, guid: 5411f9ce1b750f34b9ce2a7e8b11ee82, type: 2}
+  - {fileID: 11400000, guid: ee3772e7037819b4e9785cfedd503c20, type: 2}
+  - {fileID: 11400000, guid: e43e1e80e42dd3d499cf8d07c69b8880, type: 2}
+  - {fileID: 11400000, guid: 20f72cd2f8822ea4c8c7263d93f11747, type: 2}
+  activeSlotIndex: 0
 --- !u!114 &2838767356558444280
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -286,11 +298,24 @@ MonoBehaviour:
   syncDirection: 0
   syncMode: 0
   syncInterval: 0
-  activeWeaponData: {fileID: 11400000, guid: 0fac7f8899d30c84fa1e458a95f37956, type: 2}
+  activeWeaponData: {fileID: 11400000, guid: 5411f9ce1b750f34b9ce2a7e8b11ee82, type: 2}
   hitMask:
     serializedVersion: 2
     m_Bits: 4294967295
+  allowFriendlyFire: 1
+  defaultBulletSpeed: 1250
+  maxHitscanDistance: 25
+  minEffectiveRange: 350
+  defaultMaxProjectileLifetime: 5
+  serverEyeTransform: {fileID: 0}
+  serverEyeHeightFallback: 1.6
+  maxOriginDeviation: 1.8
+  fireRateTolerance: 0.03
+  maxActiveProjectiles: 128
+  muzzleTransform: {fileID: 0}
   impactPool: {fileID: 0}
+  tracerPool: {fileID: 0}
+  tracerColor: {r: 1, g: 0.85, b: 0.45, a: 1}
 --- !u!114 &1034124336938363349
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -311,3 +336,28 @@ MonoBehaviour:
   - {fileID: 1021490046922025203}
   redTeamMat: {fileID: 0}
   blueTeamMat: {fileID: 0}
+--- !u!114 &7571075841330582383
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 3005387980646566686}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 955a5d196d5d8a14f95ab75a0cbf0b03, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::Faultline.Inventory.NetworkInventory
+  syncMethod: 0
+  syncDirection: 0
+  syncMode: 0
+  syncInterval: 0
+  maxSlots: 12
+  maxInteractDistance: 3
+  containerInteractDistance: 2.5
+  eyeHeightFallback: 1.4
+  lineOfSightMask:
+    serializedVersion: 2
+    m_Bits: 4294967295
+  worldLootPrefab: {fileID: 5022286187450132470, guid: 66ddcbfefafc54e4a844d74392c2d548, type: 3}
+  dropForwardDistance: 1.15

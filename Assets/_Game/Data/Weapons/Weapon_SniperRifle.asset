@@ -1,0 +1,35 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 746dea445dddeaf4bbe118f7439b8435, type: 3}
+  m_Name: Weapon_SniperRifle
+  m_EditorClassIdentifier: Assembly-CSharp::Faultline.Weapons.WeaponData
+  weaponKey: WEAPON_SNIPER_RIFLE
+  isAutomatic: 0
+  baseDamage: 95
+  fireRate: 48
+  range: 500
+  magazineSize: 5
+  reloadDuration: 2.9
+  bulletSpeed: 1400
+  gravityMultiplier: 0.85
+  airDrag: 0.0004
+  isSubsonic: 0
+  projectileMaxLifetime: 5
+  pelletsPerShot: 1
+  spreadAngle: 0
+  recoilKickBack: 0.22
+  recoilPitch: 10.5
+  recoilHorizontal: 0.4
+  crosshairShootKick: 16
+  weaponPrefab: {fileID: 0}
+  fireClip: {fileID: 0}
+  reloadClip: {fileID: 0}

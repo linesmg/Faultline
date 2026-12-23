@@ -16,6 +16,7 @@ namespace Faultline.UI
         [SerializeField] private Button jumpButton;
         [SerializeField] private Button crouchButton;
         [SerializeField] private Button reloadButton;
+        [SerializeField] private Button interactButton;
         [SerializeField] private Image crouchBgImage;
 
         private bool isCrouchToggled;
@@ -62,6 +63,14 @@ namespace Faultline.UI
                 reloadButton.onClick.AddListener(() =>
                 {
                     if (InputReader.Instance != null) InputReader.Instance.TriggerReload();
+                });
+            }
+
+            if (interactButton != null)
+            {
+                interactButton.onClick.AddListener(() =>
+                {
+                    if (InputReader.Instance != null) InputReader.Instance.TriggerInteract();
                 });
             }
         }

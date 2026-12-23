@@ -67,6 +67,7 @@ namespace Faultline.UI
                 subscribedWeapon = targetWeapons.CurrentWeapon;
                 subscribedWeapon.OnAmmoChanged += UpdateAmmoUI;
                 subscribedWeapon.OnHitConfirmed += ShowHitmarker;
+                targetWeapons.OnWeaponSlotChanged += HandleWeaponSlotChanged;
                 UpdateAmmoUI(subscribedWeapon.CurrentAmmo, subscribedWeapon.MaxAmmo);
             }
             else if (ammoCurrentText != null && ammoMaxText != null)
@@ -88,6 +89,11 @@ namespace Faultline.UI
                 subscribedWeapon.OnAmmoChanged -= UpdateAmmoUI;
                 subscribedWeapon.OnHitConfirmed -= ShowHitmarker;
                 subscribedWeapon = null;
+            }
+
+            if (targetWeapons != null)
+            {
+                targetWeapons.OnWeaponSlotChanged -= HandleWeaponSlotChanged;
             }
         }
 
@@ -142,6 +148,14 @@ namespace Faultline.UI
             if (healthFillBar != null)
             {
                 healthFillBar.color = hpInt <= 30 ? lowHpColor : new Color(0.28f, 0.82f, 0.56f);
+            }
+        }
+
+        private void HandleWeaponSlotChanged(int slotIndex, WeaponData weaponData)
+        {
+            if (subscribedWeapon != null)
+            {
+                UpdateAmmoUI(subscribedWeapon.CurrentAmmo, subscribedWeapon.MaxAmmo);
             }
         }
 

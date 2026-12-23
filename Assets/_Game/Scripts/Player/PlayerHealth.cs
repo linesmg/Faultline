@@ -1,5 +1,6 @@
 using System;
 using Faultline.Core;
+using Mirror;
 using UnityEngine;
 
 namespace Faultline.Player
@@ -55,9 +56,27 @@ namespace Faultline.Player
         }
 
 
+        private void FixedUpdate()
+        {
+            if (!NetworkServer.active || !IsAlive) return;
+
+            if (transform.position.y < -20f)
+            {
+                currentHealth = 0f;
+                OnHealthChanged?.Invoke(currentHealth, maxHealth);
+                Die();
+            }
+        }
+
         private void Die()
         {
             OnDied?.Invoke();
+
+            if (NetworkServer.active && TryGetComponent(out Faultline.Inventory.NetworkInventory inventory))
+            {
+                inventory.ServerHandleDeath();
+                return;
+            }
 
             if (autoRespawnForTesting)
             {

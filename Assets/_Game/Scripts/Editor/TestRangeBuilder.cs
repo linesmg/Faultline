@@ -1,4 +1,9 @@
 #if UNITY_EDITOR
+using Faultline.Core;
+using Faultline.Inventory;
+using Faultline.Player;
+using Faultline.Weapons;
+using Mirror;
 using TMPro;
 using UnityEditor;
 using UnityEngine;
@@ -9,6 +14,7 @@ public class TestRangeBuilder : EditorWindow
     private const string RootName = "Faultline_TestRange";
     private const string MaterialsFolder = "Assets/_Game/Art/Materials";
     private const string SpawnPointTag = "SpawnPoint";
+    private const float DummyHealthAmount = 99999f;
 
     private float wallThickness = 0.25f;
     private float floorThickness = 0.2f;
@@ -506,6 +512,15 @@ public class TestRangeBuilder : EditorWindow
         trigger.center = new Vector3(0f, 2.0f, 0f);
         trigger.size = new Vector3(8.0f, 4.0f, 8.0f);
 
+        zoneRoot.AddComponent<NetworkIdentity>();
+        ExtractionZone extractionZone = zoneRoot.AddComponent<ExtractionZone>();
+        SerializedObject ezSo = new SerializedObject(extractionZone);
+        SerializedProperty zoneNameProp = ezSo.FindProperty("zoneName");
+        if (zoneNameProp != null) zoneNameProp.stringValue = "ExtractionZone_Alpha";
+        SerializedProperty durationProp = ezSo.FindProperty("extractionDuration");
+        if (durationProp != null) durationProp.floatValue = 7.0f;
+        ezSo.ApplyModifiedPropertiesWithoutUndo();
+
         // Подсвеченная зелёная плита на земле
         GameObject pad = CreateStaticBox("Extract_GlowPad", zoneRoot.transform, -4.0f, 4.0f, 0.01f, 0.06f, -4.0f, 4.0f, matExtractionZone);
         DestroyImmediate(pad.GetComponent<Collider>());
@@ -716,7 +731,7 @@ public class TestRangeBuilder : EditorWindow
         CreateStaticBox("Target_Legs", dummy.transform, -0.22f, 0.22f, 0.08f, 0.88f, -0.11f, 0.11f, matCover);
 
         // Тело (торс)
-        CreateStaticBox("Target_Body", dummy.transform, -0.26f, 0.26f, 0.88f, 1.58f, -0.14f, 0.14f, matTargetBody);
+        GameObject body = CreateStaticBox("Target_Body", dummy.transform, -0.26f, 0.26f, 0.88f, 1.58f, -0.14f, 0.14f, matTargetBody);
 
         // Голова (зона хедшота)
         GameObject head = GameObject.CreatePrimitive(PrimitiveType.Sphere);
@@ -727,10 +742,13 @@ public class TestRangeBuilder : EditorWindow
         head.isStatic = true;
         head.GetComponent<Renderer>().sharedMaterial = matTargetHead;
 
-        // Вертикальный щит для визуальной оценки падения пули (bullet drop)
+        // Вертикальный щит для визуальной оценки падения пули (bullet drop) — вынесен из-под манекена!
         if (addDropGrid)
         {
-            GameObject grid = CreateStaticBox("Target_DropGrid", dummy.transform, -0.95f, 0.95f, 0f, 3.6f, -1.0f, -0.9f, matTargetGrid);
+            string suffix = name.StartsWith("Target_Dist_") ? name.Substring("Target_Dist_".Length) : name;
+            GameObject grid = CreateStaticBox($"DropGrid_{suffix}", parent, -0.95f, 0.95f, 0f, 3.6f, -1.0f, -0.9f, matTargetGrid);
+            grid.transform.position = dummy.transform.TransformPoint(new Vector3(0f, 1.8f, -0.95f));
+            grid.transform.rotation = dummy.transform.rotation;
             for (int tick = 1; tick <= 6; tick++)
             {
                 float y = tick * 0.5f;
@@ -738,6 +756,140 @@ public class TestRangeBuilder : EditorWindow
                 DestroyImmediate(line.GetComponent<Collider>());
             }
         }
+
+        // Компонент здоровья и хитбоксы головы/тела для хитмаркеров и проверки урона
+        SetupTargetDummyDamage(dummy, body, head);
+    }
+
+    private static void SetupTargetDummyDamage(GameObject dummy, GameObject body, GameObject head)
+    {
+        if (InheritsFromTypeName(typeof(PlayerHealth), "NetworkBehaviour"))
+        {
+            System.Type netIdType = FindComponentType("NetworkIdentity");
+            if (netIdType != null && dummy.GetComponent(netIdType) == null)
+            {
+                dummy.AddComponent(netIdType);
+            }
+        }
+
+        PlayerHealth health = dummy.GetComponent<PlayerHealth>() ?? dummy.AddComponent<PlayerHealth>();
+        ConfigurePlayerHealth(health, TeamSide.Blue, DummyHealthAmount);
+
+        ConfigureHitboxComponent(head, health, HitZone.Head, 2.0f);
+        ConfigureHitboxComponent(body, health, HitZone.Body, 1.0f);
+    }
+
+    private static void ConfigurePlayerHealth(PlayerHealth health, TeamSide team, float maxHealth)
+    {
+        if (health == null) return;
+
+        health.SetTeam(team);
+
+        SerializedObject so = new SerializedObject(health);
+
+        SerializedProperty teamProp = so.FindProperty("team");
+        if (teamProp != null && teamProp.propertyType == SerializedPropertyType.Enum)
+        {
+            int matchedIndex = System.Array.FindIndex(
+                teamProp.enumNames,
+                n => string.Equals(n, team.ToString(), System.StringComparison.OrdinalIgnoreCase)
+            );
+            teamProp.enumValueIndex = matchedIndex >= 0 ? matchedIndex : (int)team;
+        }
+
+        SerializedProperty maxHealthProp = so.FindProperty("maxHealth");
+        if (maxHealthProp != null)
+        {
+            maxHealthProp.floatValue = maxHealth;
+        }
+
+        SerializedProperty autoRespawnProp = so.FindProperty("autoRespawnForTesting");
+        if (autoRespawnProp != null)
+        {
+            autoRespawnProp.boolValue = true;
+        }
+
+        SerializedProperty respawnDelayProp = so.FindProperty("respawnDelay");
+        if (respawnDelayProp != null)
+        {
+            respawnDelayProp.floatValue = 2.0f;
+        }
+
+        so.ApplyModifiedPropertiesWithoutUndo();
+    }
+
+    private static void ConfigureHitboxComponent(GameObject part, MonoBehaviour targetHealth, HitZone zone, float multiplier)
+    {
+        if (part == null) return;
+
+        Hitbox hitbox = part.GetComponent<Hitbox>() ?? part.AddComponent<Hitbox>();
+        SerializedObject so = new SerializedObject(hitbox);
+
+        SerializedProperty zoneProp = so.FindProperty("hitZone");
+        if (zoneProp != null && zoneProp.propertyType == SerializedPropertyType.Enum)
+        {
+            int matchedIndex = System.Array.FindIndex(
+                zoneProp.enumNames,
+                n => string.Equals(n, zone.ToString(), System.StringComparison.OrdinalIgnoreCase)
+            );
+            zoneProp.enumValueIndex = matchedIndex >= 0 ? matchedIndex : (int)zone;
+        }
+
+        SerializedProperty multProp = so.FindProperty("damageMultiplier");
+        if (multProp != null)
+        {
+            multProp.floatValue = multiplier;
+        }
+
+        SerializedProperty targetProp = so.FindProperty("damageableTarget");
+        if (targetProp != null)
+        {
+            targetProp.objectReferenceValue = targetHealth;
+        }
+
+        so.ApplyModifiedPropertiesWithoutUndo();
+    }
+
+    private static System.Type FindComponentType(string typeName)
+    {
+        System.Reflection.Assembly[] assemblies = System.AppDomain.CurrentDomain.GetAssemblies();
+        for (int i = 0; i < assemblies.Length; i++)
+        {
+            System.Type[] types;
+            try
+            {
+                types = assemblies[i].GetTypes();
+            }
+            catch (System.Reflection.ReflectionTypeLoadException ex)
+            {
+                types = ex.Types;
+            }
+
+            if (types == null) continue;
+
+            for (int j = 0; j < types.Length; j++)
+            {
+                System.Type t = types[j];
+                if (t == null) continue;
+                if (t.Name == typeName && typeof(Component).IsAssignableFrom(t) && !t.IsAbstract)
+                {
+                    return t;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    private static bool InheritsFromTypeName(System.Type type, string baseTypeName)
+    {
+        System.Type current = type;
+        while (current != null)
+        {
+            if (current.Name == baseTypeName) return true;
+            current = current.BaseType;
+        }
+        return false;
     }
 
     private void CreateWeaponTable(string name, Transform parent, Vector3 groundPos, float width, float depth)
@@ -763,6 +915,25 @@ public class TestRangeBuilder : EditorWindow
 
         CreateStaticBox("Crate_Body", crate.transform, -0.55f, 0.55f, 0f, 0.65f, -0.35f, 0.35f, matLoot);
         CreateStaticBox("Crate_LidStripe", crate.transform, -0.56f, 0.56f, 0.65f, 0.72f, -0.36f, 0.36f, matLootStripe);
+
+        crate.AddComponent<NetworkIdentity>();
+        LootContainer lootContainer = crate.AddComponent<LootContainer>();
+        ItemData[] items = Resources.LoadAll<ItemData>("Items");
+        SerializedObject lcSo = new SerializedObject(lootContainer);
+        SerializedProperty cNameProp = lcSo.FindProperty("containerName");
+        if (cNameProp != null) cNameProp.stringValue = name;
+        SerializedProperty openDistProp = lcSo.FindProperty("openDistance");
+        if (openDistProp != null) openDistProp.floatValue = 2.5f;
+        SerializedProperty tableProp = lcSo.FindProperty("possibleLoot");
+        if (tableProp != null && items != null && items.Length > 0)
+        {
+            tableProp.arraySize = items.Length;
+            for (int i = 0; i < items.Length; i++)
+            {
+                tableProp.GetArrayElementAtIndex(i).objectReferenceValue = items[i];
+            }
+        }
+        lcSo.ApplyModifiedPropertiesWithoutUndo();
 
         GameObject labelGo = new GameObject("Loot_Label");
         labelGo.transform.SetParent(crate.transform, false);

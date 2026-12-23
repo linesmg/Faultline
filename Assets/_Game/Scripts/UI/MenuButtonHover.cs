@@ -1,3 +1,4 @@
+using System.Collections;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using TMPro;
@@ -21,9 +22,8 @@ public class MenuButtonHover : MonoBehaviour, IPointerEnterHandler, IPointerExit
     [SerializeField] private Color hoverColor = new Color32(56, 189, 248, 255);   // #38BDF8
 
     [Header("Animation")]
-    [SerializeField] private float hoverOffsetX = 14f;
+    [SerializeField] private float hoverOffsetX = 10f;
     [SerializeField] private float textSpeed = 14f;
-    [SerializeField] private float markerSmoothTime = 0.08f;
 
     private RectTransform _labelRect;
     private Vector2 _startPos;
@@ -31,14 +31,13 @@ public class MenuButtonHover : MonoBehaviour, IPointerEnterHandler, IPointerExit
     private Color _targetColor;
     private bool _initialized;
 
-    private static MenuButtonHover _driverButton;
-    private static float _targetMarkerY;
-    private static float _markerVelocityY;
-
-    private void Awake()
+    private IEnumerator Start()
     {
         if (label == null)
             label = GetComponentInChildren<TMP_Text>();
+
+        // Ждём 1 кадр, чтобы HorizontalLayoutGroup и CanvasScaler точно расставили кнопки
+        yield return null;
 
         if (label != null)
         {
@@ -51,19 +50,6 @@ public class MenuButtonHover : MonoBehaviour, IPointerEnterHandler, IPointerExit
         }
     }
 
-    private void Start()
-    {
-        if (isDefaultButton && hoverMarker != null)
-        {
-            _driverButton = this;
-            _targetMarkerY = transform.position.y;
-
-            Vector3 startMarkerPos = hoverMarker.position;
-            startMarkerPos.y = _targetMarkerY;
-            hoverMarker.position = startMarkerPos;
-        }
-    }
-
     private void Update()
     {
         if (!_initialized) return;
@@ -71,13 +57,6 @@ public class MenuButtonHover : MonoBehaviour, IPointerEnterHandler, IPointerExit
         float dt = Time.unscaledDeltaTime * textSpeed;
         _labelRect.anchoredPosition = Vector2.Lerp(_labelRect.anchoredPosition, _targetPos, dt);
         label.color = Color.Lerp(label.color, _targetColor, dt);
-
-        if (_driverButton == this && hoverMarker != null)
-        {
-            Vector3 pos = hoverMarker.position;
-            pos.y = Mathf.SmoothDamp(pos.y, _targetMarkerY, ref _markerVelocityY, markerSmoothTime, Mathf.Infinity, Time.unscaledDeltaTime);
-            hoverMarker.position = pos;
-        }
     }
 
     public void OnPointerEnter(PointerEventData eventData)
@@ -86,7 +65,6 @@ public class MenuButtonHover : MonoBehaviour, IPointerEnterHandler, IPointerExit
 
         _targetPos = _startPos + new Vector2(hoverOffsetX, 0f);
         _targetColor = hoverColor;
-        _targetMarkerY = transform.position.y;
 
         if (uiAudioSource != null && hoverClip != null)
             uiAudioSource.PlayOneShot(hoverClip, hoverVolume);
@@ -114,11 +92,5 @@ public class MenuButtonHover : MonoBehaviour, IPointerEnterHandler, IPointerExit
         label.color = normalColor;
         _targetPos = _startPos;
         _targetColor = normalColor;
-    }
-
-    private void OnDestroy()
-    {
-        if (_driverButton == this)
-            _driverButton = null;
     }
 }

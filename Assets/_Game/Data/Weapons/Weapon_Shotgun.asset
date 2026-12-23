@@ -1,0 +1,35 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 746dea445dddeaf4bbe118f7439b8435, type: 3}
+  m_Name: Weapon_Shotgun
+  m_EditorClassIdentifier: Assembly-CSharp::Faultline.Weapons.WeaponData
+  weaponKey: WEAPON_SHOTGUN
+  isAutomatic: 0
+  baseDamage: 16
+  fireRate: 90
+  range: 100
+  magazineSize: 8
+  reloadDuration: 2.6
+  bulletSpeed: 420
+  gravityMultiplier: 1.25
+  airDrag: 0.004
+  isSubsonic: 0
+  projectileMaxLifetime: 3
+  pelletsPerShot: 8
+  spreadAngle: 4.5
+  recoilKickBack: 0.18
+  recoilPitch: 8.5
+  recoilHorizontal: 1.5
+  crosshairShootKick: 14
+  weaponPrefab: {fileID: 0}
+  fireClip: {fileID: 0}
+  reloadClip: {fileID: 0}

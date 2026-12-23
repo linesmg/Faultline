@@ -1,6 +1,8 @@
+using System;
 using System.Collections.Generic;
 using Faultline.Core;
 using Faultline.Player;
+using Faultline.UI;
 using Faultline.Weapons;
 using Mirror;
 using UnityEngine;
@@ -14,18 +16,27 @@ namespace Faultline.Network
         [SerializeField] private LayerMask hitMask = ~0;
         [SerializeField] private bool allowFriendlyFire = true;
 
+        [Header("Ballistics Defaults")]
+        [SerializeField] private float defaultBulletSpeed = 1250f;
+        [SerializeField] private float maxHitscanDistance = 25f;
+        [SerializeField] private float minEffectiveRange = 350f;
+        [SerializeField] private float defaultMaxProjectileLifetime = 5f;
+
         [Header("Server Validation (Anti-Cheat)")]
         [SerializeField] private Transform serverEyeTransform;
         [SerializeField] private float serverEyeHeightFallback = 1.6f;
         [SerializeField] private float maxOriginDeviation = 1.8f;
         [SerializeField] private float fireRateTolerance = 0.03f;
-        [SerializeField] private int maxActiveProjectiles = 64;
+        [SerializeField] private int maxActiveProjectiles = 128;
 
         [Header("Client Visuals (Ignored on Dedicated Server)")]
         [SerializeField] private Transform muzzleTransform;
         [SerializeField] private SimpleObjectPool impactPool;
         [SerializeField] private SimpleObjectPool tracerPool;
         [SerializeField] private Color tracerColor = new Color(1f, 0.85f, 0.45f, 1f);
+
+        public WeaponData ActiveWeaponData => activeWeaponData;
+        public bool AllowFriendlyFire => allowFriendlyFire;
 
         private struct ActiveProjectile
         {
@@ -34,16 +45,34 @@ namespace Faultline.Network
             public float DistanceTraveled;
             public float MaxRange;
             public float BaseDamage;
-            public float GravityScale;
-            public float Drag;
+            public float GravityMultiplier;
+            public float AirDrag;
             public float Lifetime;
             public float MaxLifetime;
+            public LayerMask HitMask;
         }
 
-        private readonly RaycastHit[] serverHitBuffer = new RaycastHit[32];
+        private readonly RaycastHit[] serverHitBuffer = new RaycastHit[64];
         private readonly List<ActiveProjectile> activeProjectiles = new List<ActiveProjectile>(32);
 
         private float serverNextFireTime;
+        private DynamicCrosshair cachedCrosshair;
+
+        public override void OnStartServer()
+        {
+            base.OnStartServer();
+            // Гарантируем, что FixedUpdate будет выполняться на сервере, даже если компонент отключили при спавне
+            enabled = true;
+
+            if (activeWeaponData == null && TryGetComponent(out WeaponController wc))
+            {
+                WeaponData slotData = wc.GetSlotData(wc.ActiveSlotIndex);
+                if (slotData != null)
+                {
+                    activeWeaponData = slotData;
+                }
+            }
+        }
 
         public override void OnStartClient()
         {
@@ -51,11 +80,70 @@ namespace Faultline.Network
 
             if (!isClient) return;
 
-            // Рекомендуется назначать impactPool и tracerPool вручную в инспекторе,
-            // чтобы они не указывали на один и тот же SimpleObjectPool.
+            ResolveClientPools();
+        }
+
+        private void ResolveClientPools()
+        {
+            if (tracerPool != null && impactPool != null) return;
+
+            SimpleObjectPool[] pools = FindObjectsByType<SimpleObjectPool>(
+                FindObjectsInactive.Include,
+                FindObjectsSortMode.None
+            );
+
+            if (pools == null || pools.Length == 0) return;
+
+            // 1. Точное совпадение имён объектов: TracerPool / ImpactPool
+            for (int i = 0; i < pools.Length; i++)
+            {
+                SimpleObjectPool pool = pools[i];
+                if (pool == null) continue;
+
+                if (tracerPool == null &&
+                    string.Equals(pool.name, "TracerPool", StringComparison.OrdinalIgnoreCase))
+                {
+                    tracerPool = pool;
+                }
+                else if (impactPool == null &&
+                    string.Equals(pool.name, "ImpactPool", StringComparison.OrdinalIgnoreCase))
+                {
+                    impactPool = pool;
+                }
+            }
+
+            // 2. Поиск по подстроке в имени объекта (на случай префиксов/суффиксов)
+            for (int i = 0; i < pools.Length; i++)
+            {
+                SimpleObjectPool pool = pools[i];
+                if (pool == null) continue;
+
+                if (tracerPool == null &&
+                    pool != impactPool &&
+                    pool.name.IndexOf("tracer", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    tracerPool = pool;
+                }
+                else if (impactPool == null &&
+                    pool != tracerPool &&
+                    pool.name.IndexOf("impact", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    impactPool = pool;
+                }
+            }
+
+            // 3. Запасной вариант для impactPool, если на сцене только один общий пул
             if (impactPool == null)
             {
-                impactPool = FindFirstObjectByType<SimpleObjectPool>();
+                for (int i = 0; i < pools.Length; i++)
+                {
+                    SimpleObjectPool pool = pools[i];
+                    if (pool == null || pool == tracerPool) continue;
+                    if (pool.name.IndexOf("tracer", StringComparison.OrdinalIgnoreCase) >= 0) continue;
+
+                    impactPool = pool;
+                    break;
+                }
             }
         }
 
@@ -65,12 +153,36 @@ namespace Faultline.Network
             activeProjectiles.Clear();
         }
 
+        [Server]
+        public void ServerSetWeaponData(WeaponData weaponData)
+        {
+            activeWeaponData = weaponData;
+        }
+
         [Command]
-        public void CmdRequestFire(Vector3 clientOrigin, Vector3 direction)
+        public void CmdSelectWeaponSlot(int slotIndex)
+        {
+            if (!TryGetComponent(out WeaponController wc)) return;
+            WeaponData slotData = wc.GetSlotData(slotIndex);
+            if (slotData != null)
+            {
+                wc.ServerSyncActiveSlotIndex(slotIndex);
+                activeWeaponData = slotData;
+                serverNextFireTime = 0f;
+            }
+        }
+
+        [Command]
+        public void CmdRequestFire(Vector3 origin, Vector3 direction)
         {
             if (activeWeaponData == null) return;
-            if (!IsFinite(clientOrigin) || !IsFinite(direction)) return;
+            if (!IsFinite(origin) || !IsFinite(direction)) return;
             if (direction.sqrMagnitude < 0.0001f) return;
+
+            if (!enabled)
+            {
+                enabled = true;
+            }
 
             if (TryGetComponent(out IDamageable selfDamageable) && !selfDamageable.IsAlive)
             {
@@ -86,7 +198,7 @@ namespace Faultline.Network
                 ? serverEyeTransform.position
                 : transform.position + Vector3.up * serverEyeHeightFallback;
 
-            float originDeviationSqr = (clientOrigin - serverEyePos).sqrMagnitude;
+            float originDeviationSqr = (origin - serverEyePos).sqrMagnitude;
             if (originDeviationSqr > maxOriginDeviation * maxOriginDeviation)
             {
                 Debug.LogWarning(
@@ -98,84 +210,120 @@ namespace Faultline.Network
 
             serverNextFireTime = Time.time + activeWeaponData.FireInterval;
 
-            Vector3 normalizedDir = direction.normalized;
-            float bulletSpeed = Mathf.Max(1f, activeWeaponData.BulletSpeed);
-            float maxRange = Mathf.Max(1f, activeWeaponData.Range);
-            float gravityScale = activeWeaponData.GravityScale;
-            float drag = Mathf.Max(0f, activeWeaponData.Drag);
-            float maxLifetime = Mathf.Max(0.1f, activeWeaponData.ProjectileMaxLifetime);
-            float baseDamage = activeWeaponData.BaseDamage;
+            Vector3 baseDir = direction.normalized;
+            float bulletSpeed = activeWeaponData.BulletSpeed >= 50f
+                ? activeWeaponData.BulletSpeed
+                : Mathf.Max(50f, defaultBulletSpeed);
+            float maxRange = Mathf.Max(minEffectiveRange, activeWeaponData.Range);
+            float gravityMultiplier = Mathf.Max(0f, activeWeaponData.GravityMultiplier);
+            float airDrag = Mathf.Max(0f, activeWeaponData.AirDrag);
 
-            // Этап 1: мгновенный хитскан на дистанцию первого физического тика (~25-30 м при 1250-1500 м/с и 50Hz)
-            float hitscanDist = Mathf.Min(bulletSpeed * Time.fixedDeltaTime, maxRange);
-
-            if (ServerRaycastSegment(clientOrigin, normalizedDir, hitscanDist, out RaycastHit firstHit))
-            {
-                ServerProcessHit(firstHit, baseDamage);
-                RpcSpawnImpact(firstHit.point, firstHit.normal);
-                RpcSpawnTracer(
-                    clientOrigin,
-                    normalizedDir,
-                    bulletSpeed,
-                    gravityScale,
-                    drag,
-                    maxRange,
-                    maxLifetime,
-                    firstHit.point,
-                    true
-                );
-                return;
-            }
-
-            // Если дальность оружия уложилась в первый тик — виртуальный снаряд не нужен
-            if (hitscanDist >= maxRange)
-            {
-                Vector3 endPoint = clientOrigin + normalizedDir * maxRange;
-                RpcSpawnTracer(
-                    clientOrigin,
-                    normalizedDir,
-                    bulletSpeed,
-                    gravityScale,
-                    drag,
-                    maxRange,
-                    maxLifetime,
-                    endPoint,
-                    true
-                );
-                return;
-            }
-
-            // Этап 2: спавн серверного виртуального снаряда без Rigidbody в конце первого луча
-            if (activeProjectiles.Count >= maxActiveProjectiles)
-            {
-                activeProjectiles.RemoveAt(0);
-            }
-
-            Vector3 stageTwoStart = clientOrigin + normalizedDir * hitscanDist;
-            activeProjectiles.Add(new ActiveProjectile
-            {
-                Position = stageTwoStart,
-                Velocity = normalizedDir * bulletSpeed,
-                DistanceTraveled = hitscanDist,
-                MaxRange = maxRange,
-                BaseDamage = baseDamage,
-                GravityScale = gravityScale,
-                Drag = drag,
-                Lifetime = Time.fixedDeltaTime,
-                MaxLifetime = maxLifetime
-            });
-
-            RpcSpawnTracer(
-                clientOrigin,
-                normalizedDir,
-                bulletSpeed,
-                gravityScale,
-                drag,
-                maxRange,
-                maxLifetime,
-                Vector3.zero,
-                false
+            // Гарантируем время жизни достаточное для пролёта 350+ метров без преждевременного удаления
+            float minLifetimeForRange = (maxRange / bulletSpeed) * 3f;
+            float maxLifetime = Mathf.Max(
+                defaultMaxProjectileLifetime,
+                activeWeaponData.ProjectileMaxLifetime,
+                minLifetimeForRange
             );
+            float baseDamage = activeWeaponData.BaseDamage;
+            LayerMask shotHitMask = hitMask;
+
+            // Этап 1: мгновенный хитскан ограничен дистанцией первого физического тика и maxHitscanDistance (25 м)
+            float stageOneLimit = maxHitscanDistance > 0f ? maxHitscanDistance : float.MaxValue;
+            float hitscanDist = Mathf.Min(stageOneLimit, bulletSpeed * Time.fixedDeltaTime, maxRange);
+            float stageOneElapsed = bulletSpeed > 0.0001f ? hitscanDist / bulletSpeed : Time.fixedDeltaTime;
+
+            int pellets = Mathf.Max(1, activeWeaponData.PelletsPerShot);
+            float spreadAngle = activeWeaponData.SpreadAngle;
+
+            bool anyInstantTargetHit = false;
+            bool anyInstantHeadshot = false;
+            bool anyInstantKill = false;
+
+            for (int p = 0; p < pellets; p++)
+            {
+                Vector3 pelletDir = WeaponBase.ApplySpread(baseDir, spreadAngle);
+
+                if (ServerRaycastSegment(origin, pelletDir, hitscanDist, shotHitMask, out RaycastHit firstHit))
+                {
+                    if (ServerProcessHit(firstHit, baseDamage, out HitZone hitZone, out bool isKill, notifyClientImmediately: pellets == 1))
+                    {
+                        anyInstantTargetHit = true;
+                        if (hitZone == HitZone.Head) anyInstantHeadshot = true;
+                        if (isKill) anyInstantKill = true;
+                    }
+
+                    RpcSpawnImpact(firstHit.point, firstHit.normal);
+                    RpcSpawnTracer(
+                        origin,
+                        pelletDir,
+                        bulletSpeed,
+                        gravityMultiplier,
+                        airDrag,
+                        maxRange,
+                        maxLifetime,
+                        firstHit.point,
+                        true
+                    );
+                    continue;
+                }
+
+                // Если дальность оружия уложилась в первый тик — виртуальный снаряд не создаём
+                if (hitscanDist >= maxRange)
+                {
+                    Vector3 endPoint = origin + pelletDir * maxRange;
+                    RpcSpawnTracer(
+                        origin,
+                        pelletDir,
+                        bulletSpeed,
+                        gravityMultiplier,
+                        airDrag,
+                        maxRange,
+                        maxLifetime,
+                        endPoint,
+                        true
+                    );
+                    continue;
+                }
+
+                // Этап 2: виртуальный снаряд без Rigidbody на дистанцию свыше первого тика / 25 м
+                if (activeProjectiles.Count >= maxActiveProjectiles)
+                {
+                    activeProjectiles.RemoveAt(0);
+                }
+
+                Vector3 stageTwoStart = origin + pelletDir * hitscanDist;
+                activeProjectiles.Add(new ActiveProjectile
+                {
+                    Position = stageTwoStart,
+                    Velocity = pelletDir * bulletSpeed,
+                    DistanceTraveled = hitscanDist,
+                    MaxRange = maxRange,
+                    BaseDamage = baseDamage,
+                    GravityMultiplier = gravityMultiplier,
+                    AirDrag = airDrag,
+                    Lifetime = stageOneElapsed,
+                    MaxLifetime = maxLifetime,
+                    HitMask = shotHitMask
+                });
+
+                RpcSpawnTracer(
+                    origin,
+                    pelletDir,
+                    bulletSpeed,
+                    gravityMultiplier,
+                    airDrag,
+                    maxRange,
+                    maxLifetime,
+                    Vector3.zero,
+                    false
+                );
+            }
+
+            if (pellets > 1 && anyInstantTargetHit && connectionToClient != null)
+            {
+                TargetNotifyHit(connectionToClient, anyInstantHeadshot ? HitZone.Head : HitZone.Body, anyInstantKill);
+            }
         }
 
         private void FixedUpdate()
@@ -188,16 +336,25 @@ namespace Faultline.Network
             for (int i = activeProjectiles.Count - 1; i >= 0; i--)
             {
                 ActiveProjectile proj = activeProjectiles[i];
-                Vector3 prevPos = proj.Position;
-
-                proj.Velocity += gravity * (proj.GravityScale * dt);
-                if (proj.Drag > 0f)
+                float remainingRange = proj.MaxRange - proj.DistanceTraveled;
+                if (remainingRange <= 0.0001f || proj.Lifetime >= proj.MaxLifetime)
                 {
-                    proj.Velocity *= Mathf.Exp(-proj.Drag * dt);
+                    SwapRemoveProjectileAt(i);
+                    continue;
                 }
 
-                Vector3 delta = proj.Velocity * dt;
-                float rawStepDist = delta.magnitude;
+                Vector3 prevPos = proj.Position;
+
+                proj.Velocity += gravity * (proj.GravityMultiplier * dt);
+
+                float speed = proj.Velocity.magnitude;
+                if (proj.AirDrag > 0f && speed > 0.0001f)
+                {
+                    proj.Velocity /= (1f + proj.AirDrag * speed * dt);
+                }
+
+                Vector3 currentPos = prevPos + proj.Velocity * dt;
+                float rawStepDist = Vector3.Distance(prevPos, currentPos);
 
                 if (rawStepDist <= 0.0001f)
                 {
@@ -205,20 +362,25 @@ namespace Faultline.Network
                     continue;
                 }
 
-                float remainingRange = proj.MaxRange - proj.DistanceTraveled;
                 bool reachedMaxRange = rawStepDist >= remainingRange;
-                float stepDist = reachedMaxRange ? remainingRange : rawStepDist;
-                Vector3 stepDir = delta / rawStepDist;
-
-                if (ServerRaycastSegment(prevPos, stepDir, stepDist, out RaycastHit hit))
+                if (reachedMaxRange)
                 {
-                    ServerProcessHit(hit, proj.BaseDamage);
+                    currentPos = prevPos + (currentPos - prevPos).normalized * remainingRange;
+                }
+
+                Vector3 stepDelta = currentPos - prevPos;
+                float stepDist = stepDelta.magnitude;
+                Vector3 stepDir = stepDist > 0.0001f ? stepDelta / stepDist : proj.Velocity.normalized;
+
+                if (ServerRaycastSegment(prevPos, stepDir, stepDist, proj.HitMask, out RaycastHit hit))
+                {
+                    ServerProcessHit(hit, proj.BaseDamage, out _, out _, notifyClientImmediately: true);
                     RpcSpawnImpact(hit.point, hit.normal);
                     SwapRemoveProjectileAt(i);
                     continue;
                 }
 
-                proj.Position = prevPos + stepDir * stepDist;
+                proj.Position = currentPos;
                 proj.DistanceTraveled += stepDist;
                 proj.Lifetime += dt;
 
@@ -241,18 +403,25 @@ namespace Faultline.Network
             {
                 activeProjectiles[index] = activeProjectiles[lastIndex];
             }
+
             activeProjectiles.RemoveAt(lastIndex);
         }
 
         [Server]
-        private bool ServerRaycastSegment(Vector3 origin, Vector3 direction, float distance, out RaycastHit closestHit)
+        private bool ServerRaycastSegment(Vector3 origin, Vector3 direction, float distance, LayerMask mask, out RaycastHit closestHit)
         {
+            if (distance <= 0.0001f || direction.sqrMagnitude <= 0.0001f)
+            {
+                closestHit = default;
+                return false;
+            }
+
             int hitCount = Physics.RaycastNonAlloc(
                 origin,
-                direction,
+                direction.normalized,
                 serverHitBuffer,
                 distance,
-                hitMask,
+                mask,
                 QueryTriggerInteraction.Ignore
             );
 
@@ -261,7 +430,8 @@ namespace Faultline.Network
 
             for (int i = 0; i < hitCount; i++)
             {
-                if (serverHitBuffer[i].transform.IsChildOf(transform)) continue;
+                Transform hitTransform = serverHitBuffer[i].transform;
+                if (hitTransform == null || hitTransform.IsChildOf(transform)) continue;
 
                 if (serverHitBuffer[i].distance < closestDist)
                 {
@@ -281,34 +451,59 @@ namespace Faultline.Network
         }
 
         [Server]
-        private void ServerProcessHit(RaycastHit hit, float baseDamage)
+        private bool ServerProcessHit(RaycastHit hit, float baseDamage, out HitZone hitZone, out bool isKill, bool notifyClientImmediately = true)
         {
+            hitZone = HitZone.Body;
+            isKill = false;
+
+            if (hit.collider == null || IsIgnoredTargetCollider(hit.collider))
+            {
+                return false;
+            }
+
+            // Строгая проверка: хитбокс должен находиться на самом коллайдере (без подъёма к родителю на декоративные щиты/подставки)
             if (hit.collider.TryGetComponent(out Hitbox hitbox) && hitbox.Target != null)
             {
-                ServerApplyDamage(hitbox.Target, hitbox.Zone, hitbox.Multiplier, baseDamage, hit.point, hit.normal);
+                hitZone = hitbox.Zone;
+                return ServerApplyDamage(hitbox.Target, hitbox.Zone, hitbox.Multiplier, baseDamage, hit.point, hit.normal, out isKill, notifyClientImmediately);
             }
-            else if (hit.collider.TryGetComponent(out IDamageable damageable))
+
+            // Прямой IDamageable (например, капсула NetworkPlayer без отдельного Hitbox)
+            if (hit.collider.TryGetComponent(out IDamageable directDamageable))
             {
-                ServerApplyDamage(damageable, HitZone.Body, 1f, baseDamage, hit.point, hit.normal);
+                return ServerApplyDamage(directDamageable, HitZone.Body, 1f, baseDamage, hit.point, hit.normal, out isKill, notifyClientImmediately);
             }
+
+            return false;
+        }
+
+        private static bool IsIgnoredTargetCollider(Collider col)
+        {
+            string objName = col.gameObject.name;
+            return objName.StartsWith("DropGrid_", StringComparison.OrdinalIgnoreCase)
+                || objName.Equals("Target_DropGrid", StringComparison.OrdinalIgnoreCase)
+                || objName.IndexOf("DropGrid", StringComparison.OrdinalIgnoreCase) >= 0;
         }
 
         [Server]
-        private void ServerApplyDamage(
+        private bool ServerApplyDamage(
             IDamageable target,
             HitZone zone,
             float multiplier,
             float baseDamage,
             Vector3 point,
-            Vector3 normal)
+            Vector3 normal,
+            out bool isKill,
+            bool notifyClientImmediately = true)
         {
-            if (!target.IsAlive) return;
+            isKill = false;
+            if (!target.IsAlive) return false;
 
             if (!allowFriendlyFire &&
                 TryGetComponent(out NetworkPlayerSetup mySetup) &&
                 target.Team == mySetup.Team)
             {
-                return;
+                return false;
             }
 
             DamageInfo info = new DamageInfo
@@ -321,6 +516,136 @@ namespace Faultline.Network
             };
 
             target.TakeDamage(info);
+            isKill = !target.IsAlive;
+
+            if (notifyClientImmediately && connectionToClient != null)
+            {
+                TargetNotifyHit(connectionToClient, zone, isKill);
+            }
+
+            return true;
+        }
+
+        [TargetRpc]
+        private void TargetNotifyHit(NetworkConnectionToClient target, HitZone zone, bool isKill)
+        {
+            if (!isClient) return;
+
+            DynamicCrosshair crosshair = ResolveActiveCrosshair();
+            if (crosshair != null)
+            {
+                crosshair.ShowHitmarker(zone == HitZone.Head, isKill);
+            }
+        }
+
+        private DynamicCrosshair ResolveActiveCrosshair()
+        {
+            if (IsCrosshairUsable(cachedCrosshair))
+            {
+                return cachedCrosshair;
+            }
+
+            DynamicCrosshair first = FindFirstObjectByType<DynamicCrosshair>();
+            if (IsCrosshairUsable(first))
+            {
+                cachedCrosshair = first;
+                return cachedCrosshair;
+            }
+
+            DynamicCrosshair[] all = FindObjectsByType<DynamicCrosshair>(
+                FindObjectsInactive.Exclude,
+                FindObjectsSortMode.None
+            );
+
+            for (int i = 0; i < all.Length; i++)
+            {
+                if (IsCrosshairUsable(all[i]))
+                {
+                    cachedCrosshair = all[i];
+                    return cachedCrosshair;
+                }
+            }
+
+            // Fallback: если на сцене есть объект Crosshair без компонента DynamicCrosshair (например, TestRange)
+            Canvas[] canvases = FindObjectsByType<Canvas>(
+                FindObjectsInactive.Exclude,
+                FindObjectsSortMode.None
+            );
+
+            Canvas bestCanvas = null;
+            int bestOrder = int.MinValue;
+
+            for (int i = 0; i < canvases.Length; i++)
+            {
+                Canvas c = canvases[i];
+                if (c == null || !c.enabled || !c.gameObject.activeInHierarchy) continue;
+
+                Transform existingCrosshair = FindChildRecursive(c.transform, "Crosshair");
+                if (existingCrosshair != null)
+                {
+                    DynamicCrosshair attached = existingCrosshair.GetComponent<DynamicCrosshair>();
+                    if (attached == null)
+                    {
+                        attached = existingCrosshair.gameObject.AddComponent<DynamicCrosshair>();
+                    }
+                    cachedCrosshair = attached;
+                    return cachedCrosshair;
+                }
+
+                if (c.isRootCanvas && c.sortingOrder >= bestOrder)
+                {
+                    bestOrder = c.sortingOrder;
+                    bestCanvas = c;
+                }
+            }
+
+            if (bestCanvas != null)
+            {
+                GameObject fallbackGo = new GameObject("RuntimeDynamicCrosshair", typeof(RectTransform), typeof(DynamicCrosshair));
+                fallbackGo.transform.SetParent(bestCanvas.transform, false);
+                RectTransform rt = fallbackGo.GetComponent<RectTransform>();
+                rt.anchorMin = new Vector2(0.5f, 0.5f);
+                rt.anchorMax = new Vector2(0.5f, 0.5f);
+                rt.pivot = new Vector2(0.5f, 0.5f);
+                rt.anchoredPosition = Vector2.zero;
+                rt.sizeDelta = Vector2.zero;
+
+                cachedCrosshair = fallbackGo.GetComponent<DynamicCrosshair>();
+                return cachedCrosshair;
+            }
+
+            cachedCrosshair = first;
+            return cachedCrosshair;
+        }
+
+        private static Transform FindChildRecursive(Transform parent, string targetName)
+        {
+            for (int i = 0; i < parent.childCount; i++)
+            {
+                Transform child = parent.GetChild(i);
+                if (string.Equals(child.name, targetName, StringComparison.OrdinalIgnoreCase))
+                {
+                    return child;
+                }
+
+                Transform nested = FindChildRecursive(child, targetName);
+                if (nested != null) return nested;
+            }
+
+            return null;
+        }
+
+        private static bool IsCrosshairUsable(DynamicCrosshair crosshair)
+        {
+            if (crosshair == null || !crosshair.gameObject.activeInHierarchy) return false;
+
+            Canvas canvas = crosshair.GetComponentInParent<Canvas>();
+            if (canvas != null)
+            {
+                return canvas.gameObject.activeInHierarchy && canvas.enabled;
+            }
+
+            return true;
         }
 
         [ClientRpc]
@@ -328,7 +653,11 @@ namespace Faultline.Network
         {
             if (!isClient || impactPool == null) return;
 
-            GameObject obj = impactPool.Spawn(point + normal * 0.01f, Quaternion.LookRotation(normal));
+            Quaternion rot = normal.sqrMagnitude > 0.0001f
+                ? Quaternion.LookRotation(normal)
+                : Quaternion.identity;
+
+            GameObject obj = impactPool.Spawn(point + normal * 0.01f, rot);
             if (obj != null && obj.TryGetComponent(out PooledImpact pooled))
             {
                 pooled.Initialize(impactPool);
@@ -340,8 +669,8 @@ namespace Faultline.Network
             Vector3 flightOrigin,
             Vector3 direction,
             float speed,
-            float gravityScale,
-            float drag,
+            float gravityMultiplier,
+            float airDrag,
             float maxRange,
             float maxLifetime,
             Vector3 instantHitPoint,
@@ -360,8 +689,8 @@ namespace Faultline.Network
                     flightOrigin,
                     visualOffset,
                     direction * speed,
-                    gravityScale,
-                    drag,
+                    gravityMultiplier,
+                    airDrag,
                     maxRange,
                     maxLifetime,
                     tracerColor,

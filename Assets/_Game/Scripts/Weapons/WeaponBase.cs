@@ -40,6 +40,50 @@ namespace Faultline.Weapons
             }
         }
 
+        public virtual void SetCurrentAmmo(int ammo)
+        {
+            int max = MaxAmmo;
+            currentAmmo = Mathf.Clamp(ammo, 0, max);
+            OnAmmoChanged?.Invoke(currentAmmo, max);
+        }
+
+        public virtual void SetWeaponData(WeaponData newData, bool refillAmmo = true)
+        {
+            data = newData;
+            isReloading = false;
+            nextFireTime = 0f;
+
+            if (data != null)
+            {
+                if (refillAmmo || currentAmmo > data.MagazineSize)
+                {
+                    currentAmmo = data.MagazineSize;
+                }
+                OnAmmoChanged?.Invoke(currentAmmo, data.MagazineSize);
+            }
+            else
+            {
+                currentAmmo = 0;
+                OnAmmoChanged?.Invoke(0, 0);
+            }
+        }
+
+        public static Vector3 ApplySpread(Vector3 direction, float spreadAngleDegrees)
+        {
+            Vector3 forward = direction.normalized;
+            if (spreadAngleDegrees <= 0.0001f)
+            {
+                return forward;
+            }
+
+            Vector2 circle = UnityEngine.Random.insideUnitCircle * Mathf.Tan(spreadAngleDegrees * Mathf.Deg2Rad);
+            Vector3 upRef = Mathf.Abs(Vector3.Dot(forward, Vector3.up)) > 0.99f ? Vector3.right : Vector3.up;
+            Vector3 right = Vector3.Cross(upRef, forward).normalized;
+            Vector3 up = Vector3.Cross(forward, right).normalized;
+
+            return (forward + right * circle.x + up * circle.y).normalized;
+        }
+
         protected virtual void Update()
         {
             if (isReloading && Time.time >= reloadEndTime)

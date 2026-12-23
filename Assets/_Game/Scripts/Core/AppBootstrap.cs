@@ -55,6 +55,7 @@ namespace Faultline.Core
             DontDestroyOnLoad(gameObject);
 
             Application.targetFrameRate = 60;
+            Application.runInBackground = true;
             Screen.sleepTimeout = SleepTimeout.NeverSleep;
         }
 

@@ -18,54 +18,69 @@ namespace Faultline.Weapons
 
         protected override void PerformShot()
         {
-            if (fireOrigin == null) return;
+            if (fireOrigin == null || data == null) return;
 
-            if (networkCombat != null && networkCombat.isLocalPlayer)
+            if (networkCombat != null)
             {
+                if (!networkCombat.isLocalPlayer) return;
                 networkCombat.CmdRequestFire(fireOrigin.position, fireOrigin.forward);
             }
 
-            Ray ray = new Ray(fireOrigin.position, fireOrigin.forward);
-            int hitCount = Physics.RaycastNonAlloc(ray, hitBuffer, data.Range, hitMask, QueryTriggerInteraction.Ignore);
+            int pellets = Mathf.Max(1, data.PelletsPerShot);
+            float spreadAngle = data.SpreadAngle;
 
-            if (hitCount <= 0) return;
-
-            int closestIndex = -1;
-            float closestDistance = float.MaxValue;
-
-            for (int i = 0; i < hitCount; i++)
+            for (int p = 0; p < pellets; p++)
             {
-                if (hitBuffer[i].transform.IsChildOf(transform.root)) continue;
+                Vector3 shotDir = ApplySpread(fireOrigin.forward, spreadAngle);
+                Ray ray = new Ray(fireOrigin.position, shotDir);
+                int hitCount = Physics.RaycastNonAlloc(ray, hitBuffer, data.Range, hitMask, QueryTriggerInteraction.Ignore);
 
-                if (hitBuffer[i].distance < closestDistance)
+                if (hitCount <= 0) continue;
+
+                int closestIndex = -1;
+                float closestDistance = float.MaxValue;
+
+                for (int i = 0; i < hitCount; i++)
                 {
-                    closestDistance = hitBuffer[i].distance;
-                    closestIndex = i;
+                    if (hitBuffer[i].transform.IsChildOf(transform.root)) continue;
+
+                    if (hitBuffer[i].distance < closestDistance)
+                    {
+                        closestDistance = hitBuffer[i].distance;
+                        closestIndex = i;
+                    }
                 }
-            }
 
-            if (closestIndex < 0) return;
+                if (closestIndex < 0) continue;
 
-            RaycastHit hit = hitBuffer[closestIndex];
+                RaycastHit hit = hitBuffer[closestIndex];
 
-            if (networkCombat == null)
-            {
-                SpawnImpact(hit.point, hit.normal);
-            }
+                if (networkCombat == null)
+                {
+                    SpawnImpact(hit.point, hit.normal);
+                }
 
-            if (hit.collider.TryGetComponent(out Hitbox hitbox) && hitbox.Target != null)
-            {
-                HandleHitResult(hitbox.Target, hitbox.Zone, hitbox.Multiplier, hit.point, hit.normal);
-            }
-            else if (hit.collider.TryGetComponent(out IDamageable damageable))
-            {
-                HandleHitResult(damageable, HitZone.Body, 1f, hit.point, hit.normal);
+                string hitName = hit.collider.gameObject.name;
+                if (hitName.IndexOf("DropGrid", System.StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    continue;
+                }
+
+                if (hit.collider.TryGetComponent(out Hitbox hitbox) && hitbox.Target != null)
+                {
+                    HandleHitResult(hitbox.Target, hitbox.Zone, hitbox.Multiplier, hit.point, hit.normal);
+                }
+                else if (hit.collider.TryGetComponent(out IDamageable damageable))
+                {
+                    HandleHitResult(damageable, HitZone.Body, 1f, hit.point, hit.normal);
+                }
             }
         }
 
         private void HandleHitResult(IDamageable target, HitZone zone, float multiplier, Vector3 point, Vector3 normal)
         {
-            if (!target.IsAlive || target.Team == ownerTeam) return;
+            bool allowTeamHit = networkCombat != null && networkCombat.AllowFriendlyFire;
+            if (!target.IsAlive || (!allowTeamHit && target.Team == ownerTeam)) return;
 
             if (networkCombat == null)
             {

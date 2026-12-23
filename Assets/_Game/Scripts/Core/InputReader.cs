@@ -36,6 +36,8 @@ namespace Faultline.Core
 
         public event Action OnJumpPressed;
         public event Action OnReloadPressed;
+        public event Action OnInteractPressed;
+        public event Action<int> OnWeaponSlotPressed;
 
         private void Awake()
         {
@@ -102,6 +104,16 @@ namespace Faultline.Core
             {
                 if (Keyboard.current.spaceKey.wasPressedThisFrame) OnJumpPressed?.Invoke();
                 if (Keyboard.current.rKey.wasPressedThisFrame) OnReloadPressed?.Invoke();
+                if (Keyboard.current.fKey.wasPressedThisFrame) OnInteractPressed?.Invoke();
+
+                if (Keyboard.current.digit1Key.wasPressedThisFrame || Keyboard.current.numpad1Key.wasPressedThisFrame)
+                    OnWeaponSlotPressed?.Invoke(0);
+                else if (Keyboard.current.digit2Key.wasPressedThisFrame || Keyboard.current.numpad2Key.wasPressedThisFrame)
+                    OnWeaponSlotPressed?.Invoke(1);
+                else if (Keyboard.current.digit3Key.wasPressedThisFrame || Keyboard.current.numpad3Key.wasPressedThisFrame)
+                    OnWeaponSlotPressed?.Invoke(2);
+                else if (Keyboard.current.digit4Key.wasPressedThisFrame || Keyboard.current.numpad4Key.wasPressedThisFrame)
+                    OnWeaponSlotPressed?.Invoke(3);
             }
         }
 
@@ -113,5 +125,7 @@ namespace Faultline.Core
         public void SetTouchCrouch(bool active) { IsTouchCrouching = active; }
         public void TriggerJump() => OnJumpPressed?.Invoke();
         public void TriggerReload() => OnReloadPressed?.Invoke();
+        public void TriggerInteract() => OnInteractPressed?.Invoke();
+        public void TriggerWeaponSlot(int slotIndex) => OnWeaponSlotPressed?.Invoke(slotIndex);
     }
 }

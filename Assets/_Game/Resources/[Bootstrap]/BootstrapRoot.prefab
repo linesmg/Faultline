@@ -75,8 +75,8 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::Faultline.Network.ArenaNetworkManager
   dontDestroyOnLoad: 1
   runInBackground: 1
-  headlessStartMode: 0
-  editorAutoStart: 0
+  headlessStartMode: 1
+  editorAutoStart: 1
   sendRate: 60
   unreliableBaselineRate: 1
   unreliableRedundancy: 0
@@ -93,7 +93,8 @@ MonoBehaviour:
   playerPrefab: {fileID: 3005387980646566686, guid: 2702cc5bbd8f35f479e593f5ffac8f88, type: 3}
   autoCreatePlayer: 1
   playerSpawnMethod: 0
-  spawnPrefabs: []
+  spawnPrefabs:
+  - {fileID: 5022286187450132470, guid: 66ddcbfefafc54e4a844d74392c2d548, type: 3}
   snapshotSettings:
     bufferTimeMultiplier: 2
     bufferLimit: 32
@@ -108,6 +109,16 @@ MonoBehaviour:
   evaluationMethod: 0
   evaluationInterval: 3
   timeInterpolationGui: 0
+  autoStartDedicatedServer: 0
+  serverTargetFrameRate: 60
+  maxRaidPlayers: 16
+  raidSceneName: TestRange
+  autoLoadRaidSceneOnServerStart: 1
+  raidSpawnPoints: []
+  spawnPointTag: SpawnPoint
+  minEnemySpawnDistance: 20
+  spawnReuseCooldown: 10
+  defaultRaidTeam: 2
 --- !u!114 &1554921802471927846
 MonoBehaviour:
   m_ObjectHideFlags: 0

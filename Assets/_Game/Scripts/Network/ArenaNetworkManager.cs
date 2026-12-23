@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using Faultline.Core;
+using Faultline.Inventory;
 using Mirror;
 using UnityEngine;
 using UnityEngine.SceneManagement;
@@ -14,8 +15,8 @@ namespace Faultline.Network
         [SerializeField, Range(1, 16)] private int maxRaidPlayers = 16;
 
         [Header("Raid Scene")]
-        [SerializeField] private string raidSceneName = "Level1";
-        [SerializeField] private bool autoLoadRaidSceneOnServerStart = true;
+        [SerializeField] private string raidSceneName = "TestRange";
+        [SerializeField] private bool autoLoadRaidSceneOnServerStart = false;
 
         [Header("Raid Spawn Points")]
         [SerializeField] private Transform[] raidSpawnPoints;
@@ -23,7 +24,7 @@ namespace Faultline.Network
         [SerializeField] private float minEnemySpawnDistance = 20f;
         [SerializeField] private float spawnReuseCooldown = 10f;
 
-        [Header("Team Fallback")]
+        [Header("FFA Team")]
         [SerializeField] private TeamSide defaultRaidTeam = TeamSide.Red;
 
         private readonly List<Transform> cachedSpawnPoints = new List<Transform>(32);
@@ -46,9 +47,13 @@ namespace Faultline.Network
 
         public override void Awake()
         {
+            Application.runInBackground = true;
             maxConnections = Mathf.Clamp(maxRaidPlayers, 1, 16);
 
-            if (autoLoadRaidSceneOnServerStart && !string.IsNullOrEmpty(raidSceneName) && string.IsNullOrEmpty(onlineScene))
+            if (autoLoadRaidSceneOnServerStart &&
+                !string.IsNullOrEmpty(raidSceneName) &&
+                string.IsNullOrEmpty(onlineScene) &&
+                Application.CanStreamedLevelBeLoaded(raidSceneName))
             {
                 onlineScene = raidSceneName;
             }
@@ -65,10 +70,38 @@ namespace Faultline.Network
         {
             base.Start();
 
+            Application.runInBackground = true;
+
             if (autoStartDedicatedServer && IsDedicatedServer && !NetworkServer.active && !NetworkClient.active)
             {
                 Debug.Log($"[ArenaNetworkManager] Dedicated server mode detected. Starting server (maxPlayers={maxConnections}, targetFPS={serverTargetFrameRate})...");
                 StartServer();
+            }
+        }
+
+        public void StartOrJoinRaid()
+        {
+            if (!string.IsNullOrEmpty(raidSceneName) && Application.CanStreamedLevelBeLoaded(raidSceneName))
+            {
+                onlineScene = raidSceneName;
+            }
+
+            if (!NetworkServer.active && !NetworkClient.active)
+            {
+                Debug.Log($"[ArenaNetworkManager] Starting Host for raid scene: {onlineScene}");
+                StartHost();
+            }
+            else if (NetworkServer.active && !NetworkClient.active)
+            {
+                Debug.Log("[ArenaNetworkManager] Server already active, starting Client...");
+                StartClient();
+            }
+            else if (NetworkServer.active && NetworkClient.isConnected && !string.IsNullOrEmpty(raidSceneName))
+            {
+                if (SceneManager.GetActiveScene().name != raidSceneName)
+                {
+                    ServerChangeScene(raidSceneName);
+                }
             }
         }
 
@@ -79,6 +112,7 @@ namespace Faultline.Network
 
         private void ApplyServerFrameRate()
         {
+            Application.runInBackground = true;
             QualitySettings.vSyncCount = 0;
             Application.targetFrameRate = Mathf.Max(15, serverTargetFrameRate);
         }
@@ -88,12 +122,14 @@ namespace Faultline.Network
             base.OnStartServer();
 
             spawnLastUsedTime.Clear();
+            NetworkInventory.ClearRaidClaimedGuids();
             RefreshSpawnPoints();
 
             if (autoLoadRaidSceneOnServerStart &&
                 !string.IsNullOrEmpty(raidSceneName) &&
                 !NetworkServer.isLoadingScene &&
-                SceneManager.GetActiveScene().name != raidSceneName)
+                SceneManager.GetActiveScene().name != raidSceneName &&
+                Application.CanStreamedLevelBeLoaded(raidSceneName))
             {
                 Debug.Log($"[ArenaNetworkManager] Loading raid scene: {raidSceneName}");
                 ServerChangeScene(raidSceneName);
@@ -105,6 +141,7 @@ namespace Faultline.Network
             base.OnServerSceneChanged(sceneName);
 
             spawnLastUsedTime.Clear();
+            NetworkInventory.ClearRaidClaimedGuids();
             RefreshSpawnPoints();
             Debug.Log($"[ArenaNetworkManager] Server scene ready: {sceneName}. Cached spawn points: {cachedSpawnPoints.Count}");
         }
@@ -117,7 +154,7 @@ namespace Faultline.Network
                 return;
             }
 
-            if (cachedSpawnPoints.Count == 0)
+            if (NeedsSpawnRefresh())
             {
                 RefreshSpawnPoints();
             }
@@ -127,8 +164,6 @@ namespace Faultline.Network
             GameObject playerObj = Instantiate(playerPrefab, spawnPos, spawnRot);
             if (playerObj.TryGetComponent(out NetworkPlayerSetup setup))
             {
-                // Для FFA экстракшн-рейда в NetworkCombat включите allowFriendlyFire = true,
-                // пока в NetworkPlayerSetup не добавлен отдельный SquadId.
                 setup.ServerSetTeam(defaultRaidTeam);
             }
 
@@ -155,7 +190,7 @@ namespace Faultline.Network
             {
                 for (int i = 0; i < raidSpawnPoints.Length; i++)
                 {
-                    if (raidSpawnPoints[i] != null)
+                    if (raidSpawnPoints[i] != null && !cachedSpawnPoints.Contains(raidSpawnPoints[i]))
                     {
                         cachedSpawnPoints.Add(raidSpawnPoints[i]);
                     }
@@ -182,6 +217,25 @@ namespace Faultline.Network
             {
                 Debug.LogWarning($"[ArenaNetworkManager] Spawn point tag '{spawnPointTag}' not found in Tag Manager: {ex.Message}");
             }
+        }
+
+        [Server]
+        private bool NeedsSpawnRefresh()
+        {
+            if (cachedSpawnPoints.Count == 0)
+            {
+                return true;
+            }
+
+            for (int i = 0; i < cachedSpawnPoints.Count; i++)
+            {
+                if (cachedSpawnPoints[i] == null)
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         [Server]
@@ -220,10 +274,10 @@ namespace Faultline.Network
                 if (point == null) continue;
 
                 float nearestPlayerDistSqr = GetNearestPlayerDistanceSqr(point.position);
-                bool isFarEnough = activePlayerPositions.Count == 0 || nearestPlayerDistSqr >= minDistSqr;
+                bool isFree = activePlayerPositions.Count == 0 || nearestPlayerDistSqr >= minDistSqr;
                 bool isOffCooldown = !spawnLastUsedTime.TryGetValue(point, out float lastUsed) || (now - lastUsed) >= spawnReuseCooldown;
 
-                if (isFarEnough)
+                if (isFree)
                 {
                     distanceCandidates.Add(point);
                     if (isOffCooldown)
@@ -250,7 +304,9 @@ namespace Faultline.Network
             }
             else
             {
-                chosen = farthestPoint != null ? farthestPoint : cachedSpawnPoints[Random.Range(0, cachedSpawnPoints.Count)];
+                chosen = farthestPoint != null
+                    ? farthestPoint
+                    : cachedSpawnPoints[Random.Range(0, cachedSpawnPoints.Count)];
             }
 
             spawnLastUsedTime[chosen] = now;
@@ -265,10 +321,14 @@ namespace Faultline.Network
 
             foreach (NetworkConnectionToClient conn in NetworkServer.connections.Values)
             {
-                if (conn != null && conn.identity != null)
+                if (conn == null || conn.identity == null) continue;
+
+                if (conn.identity.TryGetComponent(out IDamageable damageable) && !damageable.IsAlive)
                 {
-                    activePlayerPositions.Add(conn.identity.transform.position);
+                    continue;
                 }
+
+                activePlayerPositions.Add(conn.identity.transform.position);
             }
         }
 

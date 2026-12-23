@@ -7,12 +7,14 @@ namespace Faultline.Weapons
     public class BulletTracer : MonoBehaviour
     {
         [SerializeField] private float fadeDuration = 0.12f;
+        [SerializeField] private float hitFadeDuration = 0.06f;
         [SerializeField] private float tracerLength = 3.5f;
         [SerializeField] private float muzzleConvergeDistance = 12f;
 
         private LineRenderer line;
         private SimpleObjectPool ownerPool;
         private float timer;
+        private float activeFadeDuration;
         private Color startColor;
 
         private bool isBallistic;
@@ -21,8 +23,8 @@ namespace Faultline.Weapons
         private Vector3 velocity;
         private Vector3 visualOffset;
         private Vector3 instantHitPoint;
-        private float gravityScale;
-        private float drag;
+        private float gravityMultiplier;
+        private float airDrag;
         private float distanceTraveled;
         private float maxRange;
         private float lifetime;
@@ -51,7 +53,8 @@ namespace Faultline.Weapons
             isBallistic = false;
             ownerPool = pool;
             startColor = color;
-            timer = fadeDuration;
+            activeFadeDuration = Mathf.Max(0.01f, fadeDuration);
+            timer = activeFadeDuration;
 
             line.SetPosition(0, start);
             line.SetPosition(1, end);
@@ -64,8 +67,8 @@ namespace Faultline.Weapons
             Vector3 flightOrigin,
             Vector3 initialVisualOffset,
             Vector3 initialVelocity,
-            float bulletGravityScale,
-            float bulletDrag,
+            float bulletGravityMultiplier,
+            float bulletAirDrag,
             float bulletMaxRange,
             float bulletMaxLifetime,
             Color color,
@@ -83,8 +86,8 @@ namespace Faultline.Weapons
             flightPos = flightOrigin;
             visualOffset = initialVisualOffset;
             velocity = initialVelocity;
-            gravityScale = bulletGravityScale;
-            drag = bulletDrag;
+            gravityMultiplier = bulletGravityMultiplier;
+            airDrag = bulletAirDrag;
             maxRange = instantHit ? Vector3.Distance(flightOrigin, hitPoint) : bulletMaxRange;
             maxLifetime = bulletMaxLifetime;
             distanceTraveled = 0f;
@@ -114,7 +117,7 @@ namespace Faultline.Weapons
                 return;
             }
 
-            float alpha = Mathf.Clamp01(timer / fadeDuration);
+            float alpha = Mathf.Clamp01(timer / activeFadeDuration);
             Color c = startColor;
             c.a = alpha;
             line.startColor = c;
@@ -129,8 +132,8 @@ namespace Faultline.Weapons
 
             if (hasInstantHit)
             {
-                float speed = Mathf.Max(1f, velocity.magnitude);
-                float step = speed * dt;
+                float hitscanSpeed = Mathf.Max(1f, velocity.magnitude);
+                float step = hitscanSpeed * dt;
                 Vector3 toTarget = instantHitPoint - prevFlightPos;
                 float remaining = toTarget.magnitude;
 
@@ -139,7 +142,7 @@ namespace Faultline.Weapons
                     flightPos = instantHitPoint;
                     distanceTraveled = maxRange;
                     DrawSegment(prevFlightPos, prevDist, flightPos, distanceTraveled);
-                    ReturnToPool();
+                    StartFadeOut(hitFadeDuration);
                     return;
                 }
 
@@ -149,10 +152,12 @@ namespace Faultline.Weapons
                 return;
             }
 
-            velocity += Physics.gravity * (gravityScale * dt);
-            if (drag > 0f)
+            velocity += Physics.gravity * (gravityMultiplier * dt);
+
+            float speed = velocity.magnitude;
+            if (airDrag > 0f && speed > 0.0001f)
             {
-                velocity *= Mathf.Exp(-drag * dt);
+                velocity /= (1f + airDrag * speed * dt);
             }
 
             Vector3 delta = velocity * dt;
@@ -168,7 +173,7 @@ namespace Faultline.Weapons
             {
                 float hitDist = Vector3.Distance(prevFlightPos, hitPoint);
                 DrawSegment(prevFlightPos, prevDist, hitPoint, prevDist + hitDist);
-                ReturnToPool();
+                StartFadeOut(hitFadeDuration);
                 return;
             }
 
@@ -180,7 +185,7 @@ namespace Faultline.Weapons
 
             if (distanceTraveled >= maxRange || lifetime >= maxLifetime)
             {
-                ReturnToPool();
+                StartFadeOut(hitFadeDuration);
             }
         }
 
@@ -229,6 +234,14 @@ namespace Faultline.Weapons
 
             hitPoint = default;
             return false;
+        }
+
+        private void StartFadeOut(float duration)
+        {
+            isBallistic = false;
+            ignoreRoot = null;
+            activeFadeDuration = Mathf.Max(0.01f, duration);
+            timer = activeFadeDuration;
         }
 
         private void ReturnToPool()
