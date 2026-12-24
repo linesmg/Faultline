@@ -95,6 +95,8 @@ MonoBehaviour:
   playerSpawnMethod: 0
   spawnPrefabs:
   - {fileID: 5022286187450132470, guid: 66ddcbfefafc54e4a844d74392c2d548, type: 3}
+  - {fileID: 6916761297409639560, guid: c3a4ae84517db604a89297852ede6a49, type: 3}
+  - {fileID: 3030727520038319450, guid: ae4e7c26d449b064f8db5972e19ffb45, type: 3}
   snapshotSettings:
     bufferTimeMultiplier: 2
     bufferLimit: 32

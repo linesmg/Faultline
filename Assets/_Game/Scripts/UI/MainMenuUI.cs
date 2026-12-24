@@ -100,6 +100,7 @@ namespace Faultline.UI
 
         private void StartMultiplayerRaid()
         {
+            LoadingScreenManager.Instance?.Show("SECTOR 04 // TEST RANGE");
             var arenaNet = Faultline.Network.ArenaNetworkManager.singleton as Faultline.Network.ArenaNetworkManager;
             if (arenaNet == null)
             {

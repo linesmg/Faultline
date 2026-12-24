@@ -4,7 +4,8 @@ namespace Faultline.Core
     {
         None = 0,
         Blue = 1,
-        Red = 2
+        Red = 2,
+        Enemy = 3
     }
 
     public enum HitZone : byte

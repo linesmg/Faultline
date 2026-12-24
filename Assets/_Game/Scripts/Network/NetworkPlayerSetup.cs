@@ -32,6 +32,18 @@ namespace Faultline.Network
             weapons = GetComponent<WeaponController>();
         }
 
+        public override void OnStartServer()
+        {
+            base.OnStartServer();
+            health.OnDied += HandleServerPlayerDied;
+        }
+
+        public override void OnStopServer()
+        {
+            base.OnStopServer();
+            health.OnDied -= HandleServerPlayerDied;
+        }
+
         public override void OnStartClient()
         {
             ApplyTeamVisuals(teamSide);
@@ -54,22 +66,71 @@ namespace Faultline.Network
         }
 
         [Server]
+        private void HandleServerPlayerDied()
+        {
+            ApplyDeathState();
+            RpcHandlePlayerDied();
+        }
+
+        [ClientRpc]
+        private void RpcHandlePlayerDied()
+        {
+            ApplyDeathState();
+        }
+
+        private void ApplyDeathState()
+        {
+            if (controller != null)
+            {
+                controller.enabled = false;
+            }
+
+            if (weapons != null)
+            {
+                weapons.enabled = false;
+            }
+
+            if (TryGetComponent(out WeaponViewmodel viewmodel))
+            {
+                viewmodel.SetWeaponVisible(false);
+            }
+
+            if (rb != null)
+            {
+                rb.linearVelocity = Vector3.zero;
+                rb.isKinematic = true;
+            }
+
+            // Отключаем коллайдеры, чтобы пули и другие игроки не упирались в мёртвого игрока
+            foreach (Collider col in GetComponentsInChildren<Collider>(true))
+            {
+                col.enabled = false;
+            }
+
+            // Скрываем модель игрока для всех остальных в рейде
+            foreach (Renderer rend in GetComponentsInChildren<Renderer>(true))
+            {
+                rend.enabled = false;
+            }
+        }
+
+        [Server]
         public void ServerSetTeam(TeamSide newTeam)
         {
-                    if (TryGetComponent(out WeaponController wc))
-        {
-            wc.SetOwnerTeam(newTeam);
-        }
+            if (TryGetComponent(out WeaponController wc))
+            {
+                wc.SetOwnerTeam(newTeam);
+            }
             teamSide = newTeam;
             health.SetTeam(newTeam);
         }
 
         private void OnTeamChanged(TeamSide oldTeam, TeamSide newTeam)
         {
-                    if (TryGetComponent(out WeaponController wc))
-        {
-            wc.SetOwnerTeam(newTeam);
-        }
+            if (TryGetComponent(out WeaponController wc))
+            {
+                wc.SetOwnerTeam(newTeam);
+            }
             health.SetTeam(newTeam);
             ApplyTeamVisuals(newTeam);
         }

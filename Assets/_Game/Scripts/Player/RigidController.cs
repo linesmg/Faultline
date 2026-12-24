@@ -27,6 +27,7 @@ namespace Faultline.Player
 
         private Rigidbody rb;
         private CapsuleCollider col;
+        private PlayerHealth health;
         private Camera playerCamera;
         private float xRotation;
         private bool jumpRequested;
@@ -37,6 +38,7 @@ namespace Faultline.Player
         {
             rb = GetComponent<Rigidbody>();
             col = GetComponent<CapsuleCollider>();
+            health = GetComponent<PlayerHealth>();
             rb.freezeRotation = true;
             rb.interpolation = RigidbodyInterpolation.Interpolate;
             rb.collisionDetectionMode = CollisionDetectionMode.Continuous;
@@ -88,6 +90,7 @@ namespace Faultline.Player
 
         private void Update()
         {
+            if (health != null && !health.IsAlive) return;
             if (InputReader.Instance == null || playerCamera == null) return;
 
             Vector2 look = InputReader.Instance.LookDelta;
@@ -101,7 +104,7 @@ namespace Faultline.Player
             UpdateCrouchDimensions();
         }
 
-                private void HandleCrouchInput()
+        private void HandleCrouchInput()
         {
             bool wantsCrouch = false;
             if (Keyboard.current != null)
@@ -109,11 +112,10 @@ namespace Faultline.Player
                 wantsCrouch = Keyboard.current.leftCtrlKey.isPressed || Keyboard.current.cKey.isPressed;
             }
 
-                        if (InputReader.Instance != null && InputReader.Instance.IsTouchCrouching)
+            if (InputReader.Instance != null && InputReader.Instance.IsTouchCrouching)
             {
                 wantsCrouch = true;
             }
-
 
             if (wantsCrouch)
             {
@@ -163,6 +165,16 @@ namespace Faultline.Player
 
         private void FixedUpdate()
         {
+            if (health != null && !health.IsAlive)
+            {
+                if (!rb.isKinematic)
+                {
+                    rb.linearVelocity = Vector3.zero;
+                    rb.isKinematic = true;
+                }
+                return;
+            }
+
             if (InputReader.Instance == null) return;
 
             Vector2 moveInput = InputReader.Instance.MoveInput;
@@ -192,6 +204,7 @@ namespace Faultline.Player
 
         private void RequestJump()
         {
+            if (health != null && !health.IsAlive) return;
             jumpRequested = true;
         }
 
