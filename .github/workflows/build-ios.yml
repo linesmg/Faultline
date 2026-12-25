@@ -1,0 +1,99 @@
+name: Build iOS IPA
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: 'Run ID для готового Xcode-проекта (оставьте пустым для полной сборки)'
+        required: false
+        default: ''
+
+jobs:
+  export-xcode:
+    if: ${{ inputs.run_id == '' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Free Disk Space
+        uses: jlumbroso/free-disk-space@main
+        with:
+          tool-cache: false
+          android: true
+          dotnet: true
+          haskell: true
+          large-packages: true
+          docker-images: true
+          swap-storage: true
+
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+
+      - name: Run Unity Builder
+        uses: game-ci/unity-builder@v4
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        with:
+          targetPlatform: iOS
+          unityVersion: 2022.3.62f3
+
+      - name: Upload Xcode Project
+        uses: actions/upload-artifact@v4
+        with:
+          name: xcode-project
+          path: build/iOS
+
+  build-ipa:
+    needs: export-xcode
+    if: ${{ !cancelled() && (needs.export-xcode.result == 'success' || inputs.run_id != '') }}
+    runs-on: macos-15-intel
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Download Xcode Project (Current Run)
+        if: ${{ inputs.run_id == '' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: xcode-project
+          path: build/iOS
+
+      - name: Download Xcode Project (From Run ID)
+        if: ${{ inputs.run_id != '' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: xcode-project
+          path: build/iOS
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Compile Unsigned IPA
+        run: |
+          if [ -d "build/iOS/iOS" ]; then cd build/iOS/iOS; else cd build/iOS; fi
+          chmod -R +x .
+
+          xcodebuild archive \
+            -project Unity-iPhone.xcodeproj \
+            -scheme Unity-iPhone \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$PWD/build.xcarchive" \
+            ALWAYS_EMBED_SWIFT_STANDARD_LIBRARIES=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=""
+
+          APP_PATH=$(find "$PWD/build.xcarchive/Products/Applications" -name "*.app" | head -n 1)
+          rm -rf "$APP_PATH/Frameworks/UnityFramework.framework/Frameworks"
+          codesign --force --deep --sign - "$APP_PATH"
+
+          mkdir -p Payload
+          ditto "$APP_PATH" "Payload/$(basename "$APP_PATH")"
+          zip -qry FindingBlue_iOS.ipa Payload
+
+      - name: Upload IPA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: FindingBlue-iOS-IPA
+          path: "**/FindingBlue_iOS.ipa"
