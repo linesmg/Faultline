@@ -1,1 +1,31 @@
+name: Grab ULF via Builder
 
+on:
+  workflow_dispatch:
+
+jobs:
+  grab-ulf:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Run Unity Builder to activate
+        uses: game-ci/unity-builder@v4
+        continue-on-error: true
+        env:
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        with:
+          targetPlatform: StandaloneWindows64
+
+      - name: Find and copy Unity_lic.ulf
+        run: |
+          sudo find / -name "Unity_lic.ulf" -exec cp {} . \; 2>/dev/null || true
+          ls -la
+
+      - name: Upload ULF
+        uses: actions/upload-artifact@v4
+        with:
+          name: UnityLicense
+          path: "Unity_lic.ulf"
